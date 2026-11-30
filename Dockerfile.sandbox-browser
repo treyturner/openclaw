@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1.27.1
-ARG BASE_REF
+# CI supplies the Debian digest from the selected OpenClaw release.
+ARG BASE_REF=debian:trixie-slim
 FROM ${BASE_REF} AS sandbox-browser
 
 ARG UPSTREAM_TAG
