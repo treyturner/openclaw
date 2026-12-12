@@ -52,9 +52,26 @@ jobs:
           fi
           echo "version=$release" >> "$GITHUB_OUTPUT"
 
+      - name: Check that the upstream gateway image is published
+        id: image
+        if: steps.release.outputs.version != ''
+        env:
+          RELEASE: ${{ steps.release.outputs.version }}
+        run: |
+          image="ghcr.io/openclaw/openclaw:$RELEASE"
+          if result=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}' 2>&1); then
+            echo "Published image $image ($result)."
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          elif [[ "$result" == "ERROR: $image: not found" ]]; then
+            echo "::notice::Upstream image $image has not been published yet. Deferring the release update."
+          else
+            printf '%s\n' "$result" >&2
+            exit 1
+          fi
+
       - name: Open or reuse the release pull request
         id: pr
-        if: steps.release.outputs.version != ''
+        if: steps.image.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ secrets.OPENCLAW_RELEASE_TOKEN }}
           RELEASE: ${{ steps.release.outputs.version }}
