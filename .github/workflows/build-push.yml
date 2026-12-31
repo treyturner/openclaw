@@ -112,9 +112,9 @@ jobs:
             forgejo.treyturner.info/treyturner/openclaw-sandbox-browser
 
       - name: Build gateway candidate
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a  # v7.3.0
+        id: load_gateway
+        uses: treyturner/gha/actions/container-load@2aa5e1b499c23c066be505d4cd834d21d51a6a56
         with:
-          context: .
           file: Dockerfile.gateway
           build-args: |
             BASE_REF=${{ steps.gateway_base.outputs.base_ref }}
@@ -123,13 +123,11 @@ jobs:
           cache-from: type=registry,ref=${{ env.GATEWAY_DOWNSTREAM_REF }}:buildcache
           cache-to: type=registry,ref=${{ env.GATEWAY_DOWNSTREAM_REF }}:buildcache,mode=max
           tags: ${{ env.GATEWAY_DOWNSTREAM_REF }}:${{ steps.gateway_refs.outputs.candidate_tag }}
-          load: true
-          push: false
 
       - name: Build sandbox candidate
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a  # v7.3.0
+        id: load_sandbox
+        uses: treyturner/gha/actions/container-load@2aa5e1b499c23c066be505d4cd834d21d51a6a56
         with:
-          context: .
           file: Dockerfile.sandbox
           build-args: |
             BASE_REF=${{ steps.sandbox_base.outputs.base_ref }}
@@ -138,13 +136,11 @@ jobs:
           cache-from: type=registry,ref=${{ env.SANDBOX_DOWNSTREAM_REF }}:buildcache
           cache-to: type=registry,ref=${{ env.SANDBOX_DOWNSTREAM_REF }}:buildcache,mode=max
           tags: ${{ env.SANDBOX_DOWNSTREAM_REF }}:${{ steps.sandbox_refs.outputs.candidate_tag }}
-          load: true
-          push: false
 
       - name: Build browser candidate
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a  # v7.3.0
+        id: load_browser
+        uses: treyturner/gha/actions/container-load@2aa5e1b499c23c066be505d4cd834d21d51a6a56
         with:
-          context: .
           file: Dockerfile.sandbox-browser
           build-args: |
             BASE_REF=${{ steps.browser_base.outputs.base_ref }}
@@ -155,8 +151,6 @@ jobs:
           cache-from: type=registry,ref=${{ env.BROWSER_DOWNSTREAM_REF }}:buildcache
           cache-to: type=registry,ref=${{ env.BROWSER_DOWNSTREAM_REF }}:buildcache,mode=max
           tags: ${{ env.BROWSER_DOWNSTREAM_REF }}:${{ steps.browser_refs.outputs.candidate_tag }}
-          load: true
-          push: false
 
       - name: Smoke test gateway candidate
         timeout-minutes: 10
@@ -190,43 +184,55 @@ jobs:
         run: python3 tests/compose-smoke.py "$GATEWAY_CANDIDATE" "$SANDBOX_CANDIDATE"
 
       - name: Publish gateway to GHCR
-        uses: ./.github/actions/publish
+        id: published_gateway
+        uses: treyturner/gha/actions/container-push@2aa5e1b499c23c066be505d4cd834d21d51a6a56
         with:
+          imageid: ${{ steps.load_gateway.outputs.imageid }}
           candidate-ref: ${{ env.GATEWAY_DOWNSTREAM_REF }}:${{ steps.gateway_refs.outputs.candidate_tag }}
           registry: ghcr.io
           refs: ${{ steps.gateway_refs.outputs.refs }}
 
       - name: Publish sandbox to GHCR
-        uses: ./.github/actions/publish
+        id: published_sandbox
+        uses: treyturner/gha/actions/container-push@2aa5e1b499c23c066be505d4cd834d21d51a6a56
         with:
+          imageid: ${{ steps.load_sandbox.outputs.imageid }}
           candidate-ref: ${{ env.SANDBOX_DOWNSTREAM_REF }}:${{ steps.sandbox_refs.outputs.candidate_tag }}
           registry: ghcr.io
           refs: ${{ steps.sandbox_refs.outputs.refs }}
 
       - name: Publish browser to GHCR
-        uses: ./.github/actions/publish
+        id: published_browser
+        uses: treyturner/gha/actions/container-push@2aa5e1b499c23c066be505d4cd834d21d51a6a56
         with:
+          imageid: ${{ steps.load_browser.outputs.imageid }}
           candidate-ref: ${{ env.BROWSER_DOWNSTREAM_REF }}:${{ steps.browser_refs.outputs.candidate_tag }}
           registry: ghcr.io
           refs: ${{ steps.browser_refs.outputs.refs }}
 
       - name: Publish gateway to Forgejo
-        uses: ./.github/actions/publish
+        uses: treyturner/gha/actions/container-push@2aa5e1b499c23c066be505d4cd834d21d51a6a56
         with:
+          imageid: ${{ steps.load_gateway.outputs.imageid }}
+          expected-digest: ${{ steps.published_gateway.outputs.digest }}
           candidate-ref: ${{ env.GATEWAY_DOWNSTREAM_REF }}:${{ steps.gateway_refs.outputs.candidate_tag }}
           registry: forgejo.treyturner.info
           refs: ${{ steps.gateway_refs.outputs.refs }}
 
       - name: Publish sandbox to Forgejo
-        uses: ./.github/actions/publish
+        uses: treyturner/gha/actions/container-push@2aa5e1b499c23c066be505d4cd834d21d51a6a56
         with:
+          imageid: ${{ steps.load_sandbox.outputs.imageid }}
+          expected-digest: ${{ steps.published_sandbox.outputs.digest }}
           candidate-ref: ${{ env.SANDBOX_DOWNSTREAM_REF }}:${{ steps.sandbox_refs.outputs.candidate_tag }}
           registry: forgejo.treyturner.info
           refs: ${{ steps.sandbox_refs.outputs.refs }}
 
       - name: Publish browser to Forgejo
-        uses: ./.github/actions/publish
+        uses: treyturner/gha/actions/container-push@2aa5e1b499c23c066be505d4cd834d21d51a6a56
         with:
+          imageid: ${{ steps.load_browser.outputs.imageid }}
+          expected-digest: ${{ steps.published_browser.outputs.digest }}
           candidate-ref: ${{ env.BROWSER_DOWNSTREAM_REF }}:${{ steps.browser_refs.outputs.candidate_tag }}
           registry: forgejo.treyturner.info
           refs: ${{ steps.browser_refs.outputs.refs }}
