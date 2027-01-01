@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Start the browser image's real CMD and check its authenticated local services."""
 import json
+import os
+from pathlib import Path
 import subprocess
 import sys
 import time
@@ -25,6 +27,8 @@ def request(path, *, auth=False, port=9222):
     if auth:
         args += ['--header', 'Authorization: Bearer ' + token]
     result = docker(*args, f'http://127.0.0.1:{port}{path}', check=False)
+    if result.returncode:
+        return '', ''
     body, _, status = result.stdout.rpartition('\n')
     return body, status
 
@@ -56,8 +60,11 @@ try:
     body, status = request('/json/version', auth=True)
     assert status == '200', (status, body)
     version = json.loads(body)
-    assert 'Chrome/' in version['Browser'], version
-    assert version['webSocketDebuggerUrl'].startswith('ws://'), version
+    browser, websocket = version['Browser'], version['webSocketDebuggerUrl']
+    if 'Chrome/' not in browser or not websocket.startswith('ws://'):
+        if marker := os.getenv('CONTAINER_ASSERTION_FILE'):
+            Path(marker).write_text('assertion\n')
+        raise AssertionError('Incompatible Chrome CDP response')
     print('PASS sandbox-browser: real Chromium CDP responds; unauthenticated requests are rejected', flush=True)
 
     # Verify the default headed mode starts Xvfb, password-protected VNC and noVNC.

@@ -58,20 +58,30 @@ runs:
         if [[ "$role" == gateway ]]; then
             image_ref="ghcr.io/openclaw/openclaw:$release"
         elif [[ "$role" == sandbox-browser ]]; then
-            upstream_file="$(mktemp)"
-            trap 'rm -f "$upstream_file"' EXIT
-            curl -fsSL --retry 3 \
-                "https://raw.githubusercontent.com/openclaw/openclaw/v${release}/scripts/docker/sandbox/Dockerfile.browser" \
-                -o "$upstream_file"
+            if [[ -n "${PR_SOURCE_DIR:-}" ]]; then
+                upstream_file="$PR_SOURCE_DIR/Dockerfile.browser"
+            else
+                upstream_file="$(mktemp)"
+                trap 'rm -f "$upstream_file"' EXIT
+                curl -fsSL --retry 3 \
+                    "https://raw.githubusercontent.com/openclaw/openclaw/v${release}/scripts/docker/sandbox/Dockerfile.browser" \
+                    -o "$upstream_file"
+            fi
+            reject_source() {
+                if [[ -n "${PR_SOURCE_DIR:-}" ]]; then
+                    echo source > "$PR_SOURCE_DIR/container-failure-$role"
+                fi
+                exit 1
+            }
             image_ref="$(awk 'toupper($1) == "FROM" { print $2 }' "$upstream_file")"
             [[ "$image_ref" =~ ^debian:[a-z0-9.-]+@sha256:[a-f0-9]{64}$ ]] || {
                 echo "Unexpected upstream browser base: $image_ref" >&2
-                exit 1
+                reject_source
             }
             contract="$(sed -n 's/^LABEL org\.openclaw\.sandbox-browser\.contract="\([^"]*\)"$/\1/p' "$upstream_file")"
             [[ "$contract" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || {
                 echo "Missing or ambiguous upstream browser contract: $contract" >&2
-                exit 1
+                reject_source
             }
         fi
 
@@ -91,6 +101,12 @@ runs:
             exit 1
         }
         base_ref="${image_ref%@*}@${digest}"
+        if [[ -n "${PR_SOURCE_DIR:-}" ]]; then
+            source="$PR_SOURCE_DIR/container-source-$role.json"
+            jq --arg base "$base_ref" --arg contract "$contract" \
+                '. + {base: $base, contract: $contract}' "$source" > "$source.tmp"
+            mv "$source.tmp" "$source"
+        fi
         docker pull "$base_ref"
 
         if [[ "$role" == sandbox-browser ]]; then
