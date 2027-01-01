@@ -52,6 +52,17 @@ class Evidence(unittest.TestCase):
         request = helper["request"]
         with patch.dict(request.__globals__, api=lambda path: pr if "/pulls/" in path else release):
             self.assertEqual(request(env)["release"]["commit"], "c"*40)
+            git("checkout", "-q", "--detach", base)
+            Path("README.md").touch()
+            git("add", "README.md")
+            env["GITHUB_SHA"] = pr["base"]["sha"] = save()
+            self.assertEqual(request(env)["base"], base)
+            self.pin.write_text("2026.12.24\n")
+            env["GITHUB_SHA"] = pr["base"]["sha"] = save()
+            with self.assertRaises(subprocess.CalledProcessError):
+                request(env)
+            env["GITHUB_SHA"] = pr["base"]["sha"] = base
+            git("checkout", "-q", "--detach", head)
             with patch.dict(release, prerelease=True), self.assertRaises(ValueError):
                 request(env)
             Path("repair").touch()

@@ -52,16 +52,21 @@ def source(role, root):
 
 
 def request(env):
-    base, head, version = env["GITHUB_SHA"], env["HEAD_SHA"], env["RELEASE"]
+    producer, head, version = env["GITHUB_SHA"], env["HEAD_SHA"], env["RELEASE"]
     number, repo = int(env["PR_NUMBER"]), env["GITHUB_REPOSITORY"]
     require(re.fullmatch(VERSION, version) and re.fullmatch("[a-f0-9]{40}", head))
     pr = api(f"repos/{repo}/pulls/{number}")
     require(pr["number"] == number and pr["state"] == "open" and pr["draft"] is False
             and pr["head"]["repo"]["full_name"] == repo == pr["base"]["repo"]["full_name"]
             and pr["head"]["ref"] == "ci/openclaw-" + version and pr["head"]["sha"] == head
-            and pr["base"]["ref"] == "main" and pr["base"]["sha"] == base)
-    require(git("show", "-s", "--format=%P", head).decode().strip() == base and
-            git("diff", "--name-only", base, head) == (PIN + "\n").encode())
+            and pr["base"]["ref"] == "main" and pr["base"]["sha"] == producer)
+    # A previous clean proposal can predate unrelated changes on main.
+    # Never refresh intent for a second commit or a changed base pin.
+    base = git("show", "-s", "--format=%P", head).decode().strip()
+    require(re.fullmatch("[0-9a-f]{40}", base))
+    require(git("diff", "--name-only", base, head) == (PIN + "\n").encode())
+    git("merge-base", "--is-ancestor", base, producer)
+    git("diff", "--exit-code", base, producer, "--", PIN)
     for rev in (base, head):
         require(git("ls-tree", rev, PIN).startswith(b"100644 blob "))
     old = git("show", f"{base}:{PIN}").decode()
@@ -71,7 +76,7 @@ def request(env):
     release = api(f"{UPSTREAM}/releases/tags/v{version}")
     require(release["tag_name"] == "v" + version and not release["prerelease"] and not release["draft"]
             and re.fullmatch("sha256:[a-f0-9]{64}", env["GATEWAY_DIGEST"]))
-    return dict(repository=env["GITHUB_REPOSITORY_ID"], base=base, producer=base,
+    return dict(repository=env["GITHUB_REPOSITORY_ID"], base=base, producer=producer,
                 event=env["GITHUB_EVENT_NAME"], run=int(env["GITHUB_RUN_ID"]),
                 attempt=int(env["GITHUB_RUN_ATTEMPT"]), pr=number, head=head,
                 old=old.strip(), new=version, gateway_digest=env["GATEWAY_DIGEST"],
