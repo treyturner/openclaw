@@ -18,7 +18,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  update:
+  prepare:
+    outputs:
+      branch: ${{ steps.pr.outputs.branch }}
+      sha: ${{ steps.pr.outputs.sha }}
+      number: ${{ steps.pr.outputs.number }}
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -28,7 +32,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -61,6 +65,8 @@ jobs:
           image="ghcr.io/openclaw/openclaw:$RELEASE"
           if result=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}' 2>&1); then
             echo "Published image $image ($result)."
+            [[ "$result" =~ ^sha256:[a-f0-9]{64}$ ]]
+            echo "digest=$result" >> "$GITHUB_OUTPUT"
             echo 'ready=true' >> "$GITHUB_OUTPUT"
           elif [[ "$result" == "ERROR: $image: not found" ]]; then
             echo "::notice::Upstream image $image has not been published yet. Deferring the release update."
@@ -122,13 +128,38 @@ jobs:
           echo "sha=$head_sha" >> "$GITHUB_OUTPUT"
           echo "number=$number" >> "$GITHUB_OUTPUT"
 
-      - name: Wait for the pull request checks
+      - name: Verify original pin and release
         if: steps.pr.outputs.number != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ steps.pr.outputs.branch }}
+          RELEASE: ${{ steps.release.outputs.version }}
           HEAD_SHA: ${{ steps.pr.outputs.sha }}
           PR_NUMBER: ${{ steps.pr.outputs.number }}
+          GATEWAY_DIGEST: ${{ steps.image.outputs.digest }}
+        run: python3 .github/scripts/release.py request
+
+      - name: Record original request before waiting for CI
+        if: steps.pr.outputs.number != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: container-request-v1-pr-${{ steps.pr.outputs.number }}-${{ steps.pr.outputs.sha }}
+          path: ${{ runner.temp }}/request.json
+          if-no-files-found: error
+
+  merge:
+    needs: prepare
+    if: needs.prepare.outputs.number != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_REPO: ${{ github.repository }}
+      BRANCH: ${{ needs.prepare.outputs.branch }}
+      HEAD_SHA: ${{ needs.prepare.outputs.sha }}
+      PR_NUMBER: ${{ needs.prepare.outputs.number }}
+    steps:
+      - name: Wait for the pull request checks
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           # Require the PR build workflow for this commit even if no checks have appeared yet.
           while true; do
@@ -149,11 +180,8 @@ jobs:
           gh pr checks "$PR_NUMBER" --watch --interval 30 --fail-fast
 
       - name: Rebase and merge the checked commit
-        if: steps.pr.outputs.number != ''
         env:
           GH_TOKEN: ${{ secrets.OPENCLAW_RELEASE_TOKEN }}
-          HEAD_SHA: ${{ steps.pr.outputs.sha }}
-          PR_NUMBER: ${{ steps.pr.outputs.number }}
         run: |
           gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/merge" \
             -f merge_method=rebase -f sha="$HEAD_SHA" --jq .message

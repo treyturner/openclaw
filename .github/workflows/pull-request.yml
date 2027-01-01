@@ -48,9 +48,21 @@ jobs:
 
       - name: Test base resolver
         if: matrix.role == 'sandbox-browser'
-        run: python3 tests/resolve-base.py
+        run: |
+          python3 tests/resolve-base.py
+          python3 tests/release.py
+
+      - name: Identify release source
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROLE: ${{ matrix.role }}
+        run: python3 .github/scripts/release.py "$ROLE"
 
       - name: Build ${{ matrix.role }} candidate
+        id: build
+        env:
+          PR_SOURCE_DIR: ${{ runner.temp }}
         uses: ./.github/actions/build-pr-candidate
         with:
           role: ${{ matrix.role }}
@@ -59,10 +71,24 @@ jobs:
 
       - name: Smoke test ${{ matrix.role }} candidate
         timeout-minutes: 10
+        id: smoke
+        env:
+          CONTAINER_ASSERTION_FILE: ${{ runner.temp }}/container-failure-${{ matrix.role }}
         uses: ./.github/actions/test
         with:
           candidate-ref: openclaw-${{ matrix.role }}:${{ env.PR_IMAGE_TAG }}
           role: ${{ matrix.role }}
+
+      - name: Record ${{ matrix.role }} qualification
+        if: "!cancelled() && steps.source.outcome == 'success'"
+        uses: treyturner/gha/actions/container-result@86234de0ee00239bb172af69da34362a445002e7
+        with:
+          role: ${{ matrix.role }}
+          image: openclaw-${{ matrix.role }}:${{ env.PR_IMAGE_TAG }}
+          expected-version: ${{ steps.source.outputs.version }}
+          test-path: tests/image-smoke.sh
+          build-outcome: ${{ steps.build.outcome }}
+          test-outcome: ${{ steps.smoke.outcome }}
 
       # Keep both candidates on the same runner so Compose tests the PR's images.
       - name: Build sandbox candidate

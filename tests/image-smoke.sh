@@ -17,6 +17,20 @@ case "$role" in
     sandbox) runtime_home=/home/sandbox ;;
 esac
 
+# Check the same runtime assumptions as image-smoke.mjs against Docker's
+# loaded image metadata. No exit code or candidate log can set the marker.
+if [[ "$role" == gateway && -n "${CONTAINER_ASSERTION_FILE:-}" ]]; then
+    configuration=$(docker image inspect "$image" --format '{{json .Config}}')
+    [[ -n "$configuration" ]]
+    jq -e '(.Env | type == "array") and (.User | type == "string")' <<< "$configuration" >/dev/null
+    if ! jq -e '.User == "node" and (.Env | index("MCPORTER_CONFIG=/etc/mcporter/mcporter.json") != null)
+        and (.Env | all(startswith("TICKTICK_API_TOKEN=") | not))' <<< "$configuration" >/dev/null; then
+        echo assertion > "$CONTAINER_ASSERTION_FILE"
+        echo "Unexpected gateway user or MCP environment" >&2
+        exit 1
+    fi
+fi
+
 # Match the executable workspace bind used by OpenClaw for compiler smoke checks.
 docker run --rm --init --interactive --read-only --network none \
     --cap-drop ALL --security-opt no-new-privileges \
